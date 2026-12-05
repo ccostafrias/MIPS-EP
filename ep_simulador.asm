@@ -1,58 +1,4 @@
-# Simulador MIPS32 com cache unificada - MARS 4.5 (delayed branching desligado).
-# A unica pseudo-instrucao usada e la, apenas para enderecos de rotulos de .data.
-#
-# MAPA DA MEMORIA DO HOSPEDEIRO (tamanhos em bytes)
-# arquivo_entrada: .asciiz, caminho editavel + 1 byte NUL. buffer_arquivo: .space 8192.
-# programa: .space 256, imagem original. quantidade: .word 4, instrucoes carregadas.
-# modo_cache: .word 4, 0 direto / 1 duas vias. totais: .space 32, uma linha por modo.
-# memoria: .space 1024. registradores: .space 128. PC_simulado e IR_simulado: .word 4 cada.
-# linhas_cache: .space 128, 8 registros de 16 (valid, tag, palavra 0, palavra 1).
-# lru: .space 16, 4 words com a proxima via vitima. contadores: .space 64,
-# 4 linhas (global, FETCH, LW, SW) x 4 words (acessos, hits, misses, substituicoes).
-# evento: .space 28, words para endereco, tipo, tag, indice/conjunto, via, hit, substituicao.
-# fim_estado marca o fim exclusivo da area zerada. nomes: .word 16, ponteiros para grupos.
-# Textos .asciiz, tamanhos em bytes incluindo NUL.
-# nome_* (grupos e modos), sufixo e tamanho:
-#   global 7, fetch 6, lw 3, sw 3, direto 7, duas 8.
-# titulo_* (secoes), sufixo e tamanho:
-#   direto 28, duas 18, regs 40, mem 39, comparativo 29.
-# cabecalho (47): colunas.
-# txt_* (campos do trace, estado e PC), sufixo e tamanho:
-#   end 6, bloco 8, tag 6, idx 6, set 6, via 6, off 6, hit 5, miss 6, sim
-#   12, nao 12, mem 5, fecha 3, coerente 27, incoerente 29, pc 5.
-# erro_* (diagnosticos), sufixo e tamanho:
-#   abrir 24, leitura 22, grande 43, vazio 37, bit 35, tamanho 37, limite
-#   36, opcode 31, funct 29, codigo 34, fora 33, alinhamento 38.
-#
-# MAPA DOS REGISTRADORES REAIS (a0/v0 tambem servem de argumento/servico nas impressoes)
-# main: t0 modo/base, t1 modo; a0 modo; v0 status da entrada.
-# ler_arquivo: t0 descritor, t1 total lido, t2 capacidade/teste/byte, t3 cursor,
-#   t4 fim do buffer, t5 linha; a0..a2 argumentos de arquivo; v0 servico/retorno.
-# converter_binario: a0 bytes; t0 cursor, t1 fim, t2 linha, t3 bits, t4 acumulador,
-#   t5 quantidade, t6 byte/bit, t7 teste/offset, t8 destino. v0 status.
-# inicializar_execucao: a0 modo; t0 cursor/base, t1 limite, t2 dado/teste, t3 fonte.
-# executar: t0 base/PC/IR, t1 PC/opcode, t2 limite/constante/teste, t3 base de R,
-#   t4 rs->valor, t5 rt->offset destino, t6 imediato->soma/endereco, t7 valor de rt;
-#   a0 endereco/mensagem, a1 tipo/detalhe, a2 palavra de SW; v0 palavra lida.
-# erro_execucao: a0 mensagem, a1 detalhe; t0 detalhe, t1 PC da instrucao.
-# acessar_cache: a0 endereco, a1 tipo (1 FETCH, 2 LW, 3 SW), a2 valor de SW;
-#   t0 evento, t1 bloco/base, t2 indice/conjunto, t3 tag, t4 primeira linha->escolhida,
-#   t5 valid/comparacao/endereco, t6 tag/word/bit, t7 modo, t8 via, t9 hit.
-#   v0 palavra acessada. contabilizar: t0 evento, t1 contadores, t2 grupo/offset,
-#   t3 hit, t4 substituicao, t5 contador; t6 numero de linhas a atualizar.
-# imprimir_trace: t0 evento, t1 campo/ponteiro; a0 argumento, v0 servico.
-# verificar_coerencia: t0 linha fisica, t1 cursor, t2 modo, t3 tag->bloco->endereco,
-#   t4 indice/word cache, t5 word memoria; v0=1 coerente ou 0 incoerente.
-# imprimir_relatorio: s0 grupo, t0 indice/endereco, t1 base/ponteiro, t2 valor,
-#   t3 teste/fim da copia; a0 nome, a1 linha de contadores. imprimir_comparativo: a0 nome, a1 linha.
-# imprimir_linha: s0 linha, t0 campo; a0 nome/numerador, a1 linha/denominador.
-# imprimir_porcentagem: a0 numerador, a1 denominador, t0 escala/quociente,
-#   t1 dobro do denominador/divisor 100/teste, t2 fracao; LO/HI quociente/resto.
-#
-# CONVENCAO: argumentos em a0..a3, retorno em v0. Temporarios pertencem ao chamador.
-# Antes de jal, um t ainda necessario vai para a pilha. Cada rotina nao folha
-# preserva ra; quem usa s0 o salva e restaura. Quadros multiplos de 4 bytes.
-# Syscalls do MARS preservam os registradores fora dos resultados documentados.
+# Simulador MIPS32 com cache unificada - MARS 4.5
 
 .data
 arquivo_entrada: .asciiz "/home/wilso/Documentos/GitHub/MIPS-EP/programa.txt"
@@ -82,8 +28,9 @@ nome_direto: .asciiz "Direto"
 nome_duas:   .asciiz "Two-way"
 titulo_direto: .asciiz "\n=== Mapeamento direto ===\n"
 titulo_duas:   .asciiz "\n=== Two-way ===\n"
-titulo_regs:   .asciiz "Registradores (R0 e valores nao nulos)\n"
-titulo_mem:    .asciiz "Memoria de dados (palavras nao nulas)\n"
+titulo_regs:   .asciiz "\nRegistradores (R0 e valores nao nulos)\n"
+titulo_mem:    .asciiz "\nMemoria de dados (palavras nao nulas)\n"
+titulo_estatisticas: .asciiz "\nEstatisticas da cache\n"
 titulo_comparativo: .asciiz "\n=== Comparativo global ===\n"
 cabecalho: .asciiz "Grupo\tAcessos\tHITs\tMISSes\tHIT %\tMISS %\tSubst.\n"
 txt_end:   .asciiz " end="
@@ -99,8 +46,7 @@ txt_sim:   .asciiz " subst=SIM\n"
 txt_nao:   .asciiz " subst=NAO\n"
 txt_mem:   .asciiz "Mem["
 txt_fecha: .asciiz "]="
-txt_coerente: .asciiz "Cache x memoria: COERENTE\n"
-txt_incoerente: .asciiz "Cache x memoria: INCOERENTE\n"
+txt_incoerente: .asciiz "\nCache x memoria: INCOERENTE\n"
 erro_abrir: .asciiz "Erro ao abrir arquivo: "
 erro_leitura: .asciiz "Erro ao ler arquivo: "
 erro_grande: .asciiz "Erro: arquivo atingiu 8192 bytes na linha "
@@ -811,12 +757,15 @@ avancar_word:
     bne $t3, $zero, listar_word              # continua listagem
 
     jal verificar_coerencia                  # compara as duas words de cada linha valida
-    la $a0, txt_coerente                     # mensagem de sucesso
-    bne $v0, $zero, escrever_coerencia       # todas iguais
+    bne $v0, $zero, iniciar_estatisticas     # so avisa em caso de divergencia
     la $a0, txt_incoerente                   # ha divergencia
-escrever_coerencia:
-    addiu $v0, $zero, 4                      # imprime mensagem selecionada
-    syscall                                  # estado da cache
+    addiu $v0, $zero, 4                      # imprime aviso
+    syscall                                  # informa falha de coerencia
+
+iniciar_estatisticas:
+    la $a0, titulo_estatisticas              # separa a tabela dos dados
+    addiu $v0, $zero, 4                      # imprime titulo
+    syscall                                  # abre a secao de estatisticas
     la $a0, cabecalho                        # cabecalho de estatisticas
     addiu $v0, $zero, 4                      # servico de impressao
     syscall                                  # escreve na saida do MARS
